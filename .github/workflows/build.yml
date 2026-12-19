@@ -1,0 +1,64 @@
+name: Build Neo Geo MARINO YT
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: libretro/RetroArch
+          path: RetroArch
+
+      - name: Descomprimir proyecto
+        run: |
+          unzip -q neogeo-marino.zip
+          cp -r neogeo-marino/patch neogeo-marino/assets .
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Instalar SDK y NDK
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865"
+
+      - name: Descargar nucleo FBNeo arm64
+        run: |
+          set -e
+          mkdir -p RetroArch/pkg/android/phoenix-common/libs/arm64-v8a core_tmp
+          curl -fL -o core_tmp/core.zip https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/fbneo_libretro_android.so.zip
+          unzip -o core_tmp/core.zip -d core_tmp
+          cp core_tmp/fbneo_libretro_android.so RetroArch/pkg/android/phoenix-common/libs/arm64-v8a/libfbneo_libretro_android.so
+
+      - name: Descargar overlay tactil
+        run: |
+          git clone --depth 1 https://github.com/libretro/common-overlays.git ov || true
+          mkdir -p assets/overlays
+          pick=$(find ov/gamepads -maxdepth 1 -type d 2>/dev/null | grep -iE "neo.?geo" | head -1 || true)
+          if [ -z "$pick" ]; then pick=$(find ov/gamepads -maxdepth 1 -type d 2>/dev/null | grep -i "arcade" | head -1 || true); fi
+          if [ -n "$pick" ]; then
+            name=$(basename "$pick")
+            cp -r "$pick" "assets/overlays/$name"
+            cfg=$(find "assets/overlays/$name" -maxdepth 1 -name "*.cfg" | head -1 || true)
+            if [ -n "$cfg" ]; then echo "$name/$(basename "$cfg")" > assets/overlay.txt; fi
+          fi
+
+      - name: Aplicar parche
+        run: python3 patch/patch.py RetroArch
+
+      - name: Compilar
+        working-directory: RetroArch/pkg/android/phoenix
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleAarch64Release --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeoGeo-MARINO-YT-base
+          path: RetroArch/pkg/android/phoenix/build/outputs/apk/aarch64/release/*.apk
